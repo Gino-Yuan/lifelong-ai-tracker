@@ -17,7 +17,7 @@
   const GRANS = ["auto", "day", "week", "month"];
   const VIEWS = ["combined", "agent"];
   // Agent line colors follow the tool id (never its rank), from the category palette.
-  const TOOL_COLORS = { "claude-code": "#f2a65a", antigravity: "#4cc9a6", t3: "#b98cff", opencode: "#ef6f8f", codex: "#1a9a48" };
+  const TOOL_COLORS = { "claude-code": "#f2a65a", antigravity: "#4cc9a6", t3: "#b98cff", opencode: "#ef6f8f", codex: "#1a9a48", grok: "#6aa1ff" };
   const OTHER_TOOL_COLOR = "#8a929c";
   const MAX_DOTS = 62; // draw point markers only while they stay legible
   const DIM_LABEL = { model: "Model", tool: "Tool", project: "Project" };
@@ -1199,7 +1199,7 @@
 
   // ------------------------------------------------------------------ pricing table
   const pdlg = $("pricing-dialog");
-  const PROVIDER_ORDER = ["Claude", "Gemini", "GPT", "Other"];
+  const PROVIDER_ORDER = ["Claude", "Gemini", "GPT", "Grok", "Other"];
   // usedOnly (default on): list only price rows the ledger has used. `keep` is a model
   // just added / edited here, shown even when unused until the dialog closes.
   const pricing = { data: null, provider: "", q: "", seq: 0, flash: null, tab: "models", usedOnly: true, keep: null };
