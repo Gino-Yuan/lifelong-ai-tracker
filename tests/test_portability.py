@@ -292,7 +292,7 @@ def test_web_reads_bundled_table_until_first_edit(tmp_path):
     client = TestClient(app, base_url="http://127.0.0.1:8765")
     bundled = PricingTable.load(config.PACKAGED_PRICING_PATH)
     listed = client.get("/api/pricing").json()
-    assert listed["count"] == len(bundled.entries()) and listed["updated"] == "2026-11-26"
+    assert listed["count"] == len(bundled.entries()) and listed["updated"] == "2026-12-02"
     assert not target.exists()
     r = client.post("/api/pricing", json={"model": "claude-sonnet-4-5", "input": 2.5, "output": 15.0,
                                           "cache_read": 0.3, "cache_write": 3.75})

@@ -89,6 +89,10 @@ def client(ledger, pricing_file) -> TestClient:
     ("chatgpt-4o-latest", "GPT"),
     ("o3-mini", "GPT"),
     ("codex-mini-latest", "GPT"),
+    ("grok-4.7", "Grok"),
+    ("cursor-grok-4.6-high-fast", "Grok"),
+    ("xai/grok-4.5", "Grok"),
+    ("x-ai/grok-4-fast", "Grok"),
     ("opus", "Other"),          # 'o' + letter is not the o-series
     ("deepseek-v4", "Other"),
     ("fictional-model-x1", "Other"),
@@ -118,7 +122,8 @@ def test_get_pricing_shape(client, pricing_file):
     assert body["count"] == len(body["models"]) == 4 + len(EXTRA)
     assert body["providers"] == [
         {"provider": "Claude", "count": 4}, {"provider": "Gemini", "count": 1},
-        {"provider": "GPT", "count": 3}, {"provider": "Other", "count": 1},
+        {"provider": "GPT", "count": 3}, {"provider": "Grok", "count": 0},
+        {"provider": "Other", "count": 1},
     ]
     for m in body["models"]:
         assert set(m) == {"model", "provider", *FIELDS, "used", "effective_from", "history"}
@@ -333,7 +338,7 @@ def test_pricing_modal_markup():
     dlg = dlg[:dlg.index("</dialog>")]
     heads = re.findall(r'<th scope="col"[^>]*>([^<]+)</th>', dlg)
     assert heads == ["Model", "Input", "Output", "Thinking", "Cache Read", "Cache Write", "Action"]
-    assert re.findall(r'data-provider="([^"]*)"', dlg) == ["", "Claude", "Gemini", "GPT", "Other"]
+    assert re.findall(r'data-provider="([^"]*)"', dlg) == ["", "Claude", "Gemini", "GPT", "Grok", "Other"]
     assert ">All<" in dlg and 'type="search" id="pricing-search"' in dlg
     assert ">+ Add Model</button>" in dlg and "USD per 1M tokens" in dlg
     assert 'id="pricing-close"' in dlg  # Esc is handled natively by <dialog>

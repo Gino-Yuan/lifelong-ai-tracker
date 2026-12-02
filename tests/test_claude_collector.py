@@ -110,7 +110,7 @@ def test_discover_is_limited_to_source_and_skips_symlinks(collector, tmp_path):
 
 
 def test_registry_and_placeholders(tmp_path):
-    assert set(COLLECTORS) == {"claude-code", "antigravity", "t3", "opencode", "codex"}
+    assert set(COLLECTORS) == {"claude-code", "antigravity", "t3", "opencode", "codex", "grok"}
     assert get_collector("claude-code").implemented
     with pytest.raises(ValueError):
         get_collector("nope")

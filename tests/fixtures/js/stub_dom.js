@@ -80,7 +80,7 @@ const document = {
 };
 // static markup the code queries by selector
 const provBox = document.getElementById("pricing-provider");
-for (const p of ["", "Claude", "Gemini", "GPT", "Other"]) {
+for (const p of ["", "Claude", "Gemini", "GPT", "Grok", "Other"]) {
   const b = new Node_("button"); b.setAttribute("data-provider", p); b.textContent = p || "All";
   if (p === "Other") b.hidden = true;
   provBox.append(b);

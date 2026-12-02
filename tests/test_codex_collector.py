@@ -95,7 +95,7 @@ def test_registered_and_ready():
     c = get_collector("codex")
     assert c.implemented and c.accepts_file
     assert tool_label("codex") == "Codex"
-    assert list(TOOL_ORDER) == ["claude-code", "antigravity", "opencode", "codex", "t3"]
+    assert list(TOOL_ORDER) == ["claude-code", "antigravity", "opencode", "codex", "grok", "t3"]
 
 
 def test_discover_file_and_directory(cx, cx_dir, cx_db):

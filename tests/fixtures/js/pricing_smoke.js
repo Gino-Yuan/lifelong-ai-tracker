@@ -54,8 +54,8 @@ const luna = modelRows().find((r) => r.attrs["data-model"] === "gpt-6-luna");
 check(rowText(luna) === "gpt-6-luna | 0.10 | 0.50 | 0.50 | 0.01 | 0.00 | Edit", "luna row " + rowText(luna));
 check(luna.children[5].className === "num zero", "zero cell muted");
 const btns = provBox.children;
-check(btns.map((b) => b.textContent).join(",") === "All7,Claude4,Gemini1,GPT1,Other1", "provider counts " + btns.map((b) => b.textContent));
-check(!btns[4].hidden, "Other shown when it has models");
+check(btns.map((b) => b.textContent).join(",") === "All7,Claude4,Gemini1,GPT1,Grok0,Other1", "provider counts " + btns.map((b) => b.textContent));
+check(!btns[5].hidden, "Other shown when it has models");
 
 btns[3].fire("click");
 check(modelRows().map((r) => r.attrs["data-model"]).join() === "gpt-6-luna" && groupRows().length === 0, "GPT filter");

@@ -32,11 +32,12 @@ URL = "http://127.0.0.1:8765"
 def test_tool_defaults_macos_and_linux():
     for platform in ("macos", "linux"):
         d = {x.tool: (x.path, x.hint) for x in wiz.tool_defaults(platform)}
-        assert list(d) == ["claude-code", "antigravity", "codex", "opencode"]
+        assert list(d) == ["claude-code", "antigravity", "codex", "opencode", "grok"]
         assert d["claude-code"] == ("~/.claude/projects", "~/.claude/projects")
         assert d["antigravity"] == ("~/.gemini/antigravity/brain",) * 2
         assert d["codex"] == ("~/.codex/state_5.sqlite",) * 2
         assert d["opencode"] == ("~/.local/share/opencode/opencode.db",) * 2
+        assert d["grok"] == ("~/.grok/agent-host-daemon/sessions",) * 2
 
 
 def test_tool_defaults_windows():
@@ -44,6 +45,7 @@ def test_tool_defaults_windows():
     assert d["opencode"] == ("~/AppData/Local/opencode/opencode.db", r"%LOCALAPPDATA%\opencode\opencode.db")
     assert d["claude-code"] == ("~/.claude/projects", r"%USERPROFILE%\.claude\projects")
     assert d["codex"][1] == r"%USERPROFILE%\.codex\state_5.sqlite"
+    assert d["grok"] == ("~/.grok/agent-host-daemon/sessions", r"%USERPROFILE%\.grok\agent-host-daemon\sessions")
 
 
 @pytest.mark.parametrize("typed, stored", [
@@ -117,10 +119,12 @@ def test_init_full_walkthrough(tmp_path, on):
         "n",                                        # Antigravity: not installed
         "y", "/data/codex/state_5.sqlite", "api",   # Codex: custom path, API key
         "n",                                        # OpenCode: skipped
+        "n",                                        # Grok: skipped
     ])
     assert r.exit_code == 0, r.output
-    for text in ("[1/4] Claude Code", "default location: ~/.claude/projects", "[2/4] Antigravity",
-                 "[3/4] Codex", "[4/4] OpenCode", "default location: ~/.local/share/opencode/opencode.db",
+    for text in ("[1/5] Claude Code", "default location: ~/.claude/projects", "[2/5] Antigravity",
+                 "[3/5] Codex", "[4/5] OpenCode", "default location: ~/.local/share/opencode/opencode.db",
+                 "[5/5] Grok", "default location: ~/.grok/agent-host-daemon/sessions",
                  f"Wrote {out}", "tracker open"):
         assert text in r.output, text
     raw = json.loads(out.read_text(encoding="utf-8"))
@@ -133,6 +137,8 @@ def test_init_full_walkthrough(tmp_path, on):
          "billing": "api"},
         {"name": "opencode", "tool": "opencode", "path": "~/.local/share/opencode/opencode.db", "enabled": False,
          "billing": "subscription"},
+        {"name": "grok", "tool": "grok", "path": "~/.grok/agent-host-daemon/sessions", "enabled": False,
+         "billing": "subscription"},
     ]
     specs = load_sources(out)
     assert [s.name for s in specs if s.enabled] == ["claude-code", "codex"]
@@ -140,7 +146,7 @@ def test_init_full_walkthrough(tmp_path, on):
 
 def test_init_defaults_skip_everything(tmp_path, on):
     out = tmp_path / "sources.json"
-    r = _init(out, ["", "", "", ""])  # Enter = "no" for each tool
+    r = _init(out, ["", "", "", "", ""])  # Enter = "no" for each tool
     assert r.exit_code == 0, r.output
     assert all(not s.enabled for s in load_sources(out))
     assert "No tool enabled" in r.output
@@ -149,7 +155,7 @@ def test_init_defaults_skip_everything(tmp_path, on):
 def test_init_windows_defaults(tmp_path, on):
     on("windows")
     out = tmp_path / "sources.json"
-    r = _init(out, ["n", "n", "n", "y", "", "subscription"])
+    r = _init(out, ["n", "n", "n", "y", "", "subscription", "n"])  # OpenCode yes; Grok skipped
     assert r.exit_code == 0, r.output
     assert r"default location: %LOCALAPPDATA%\opencode\opencode.db" in r.output
     oc = json.loads(out.read_text(encoding="utf-8"))["sources"][3]
@@ -158,7 +164,7 @@ def test_init_windows_defaults(tmp_path, on):
 
 def test_init_reprompts_bad_path_and_billing(tmp_path, on):
     out = tmp_path / "sources.json"
-    r = _init(out, ["y", "   ", r"%LOCALAPPDATA%\claude", "monthly", "API", "n", "n", "n"])
+    r = _init(out, ["y", "   ", r"%LOCALAPPDATA%\claude", "monthly", "API", "n", "n", "n", "n"])
     assert r.exit_code == 0, r.output
     assert "path must not be empty" in r.output and "monthly" in r.output
     cc = json.loads(out.read_text(encoding="utf-8"))["sources"][0]
@@ -177,7 +183,7 @@ def test_init_refuses_existing_file(tmp_path, on):
 def test_init_force_replaces(tmp_path, on):
     out = tmp_path / "sources.json"
     out.write_text('{"sources": []}', encoding="utf-8")
-    r = _init(out, ["y", "", "", "n", "n", "n"], "--force")
+    r = _init(out, ["y", "", "", "n", "n", "n", "n"], "--force")
     assert r.exit_code == 0, r.output
     assert [s.tool for s in load_sources(out) if s.enabled] == ["claude-code"]
     assert sorted(x.name for x in tmp_path.iterdir()) == ["sources.json"]  # no temp file left
@@ -198,7 +204,7 @@ def test_init_file_created_meanwhile_is_kept(tmp_path, on, monkeypatch):
         return real(path, text, force=force)
 
     monkeypatch.setattr(wiz, "write_config", racing)
-    r = _init(out, ["n", "n", "n", "n"])
+    r = _init(out, ["n", "n", "n", "n", "n"])
     assert r.exit_code == 1 and "created meanwhile" in r.output
     assert out.read_text(encoding="utf-8") == "someone else's"
 
