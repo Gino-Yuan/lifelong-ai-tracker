@@ -283,7 +283,7 @@ const setv = (tool, i, f, v) => { $(`sub-${tool}-${i}-${f}`).value = v; };
 const rowsOf = (tool) => { const sec = sections().find((x) => x.dataset.tool === tool); return sec.querySelectorAll("div.sub-row"); };
 const submitSubs = () => { $("subs-form").fire("submit"); settle(); };
 const subsErr = () => $("subs-error").textContent;
-check(sections().map((x) => x.dataset.tool).join() === "claude-code,antigravity,opencode,codex,t3", "one section per tool " + sections().map((x) => x.dataset.tool));
+check(sections().map((x) => x.dataset.tool).join() === "claude-code,antigravity,opencode,codex,grok,t3", "one section per tool " + sections().map((x) => x.dataset.tool));
 check(rowsOf("claude-code").length === 2 && rowsOf("codex").length === 1 && rowsOf("antigravity").length === 0, "period rows per tool");
 check([val("claude-code", 0, "start"), val("claude-code", 0, "end"), val("claude-code", 0, "fee")].join() === "2026-01-01,2026-06-30,20", "period 1 prefilled");
 check([val("claude-code", 1, "start"), val("claude-code", 1, "end"), val("claude-code", 1, "fee")].join() === "2026-07-01,,100", "ongoing period has an empty end");

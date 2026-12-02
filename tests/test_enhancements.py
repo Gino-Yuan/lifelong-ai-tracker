@@ -380,7 +380,7 @@ def test_get_subscriptions_reads_file(db, pricing_path, tmp_path):
     subs = _subs_file(tmp_path, {"claude-code": 20, "codex": 20})
     body = make_client(db, pricing_path, subs=subs).get("/api/subscriptions").json()
     fees = {t["tool"]: t["monthly_usd"] for t in body["tools"]}
-    assert fees == {"claude-code": 20.0, "antigravity": 0.0, "opencode": 0.0, "codex": 20.0, "t3": 0.0}
+    assert fees == {"claude-code": 20.0, "antigravity": 0.0, "opencode": 0.0, "codex": 20.0, "grok": 0.0, "t3": 0.0}
     assert body["writable"] is True and body["configured"] is True
     assert {t["tool"]: t["label"] for t in body["tools"]}["claude-code"] == "Claude Code"
 

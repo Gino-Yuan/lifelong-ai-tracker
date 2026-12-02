@@ -35,6 +35,7 @@ from typing import Any, ClassVar, NamedTuple
 from lifelong_tracker.collectors.base import BaseCollector, FileScan
 from lifelong_tracker.collectors.sqlite_source import (
     MARK_PREFIX,
+    check_schema,
     connect_readonly,
     is_number,
     is_sqlite_file,
@@ -51,9 +52,12 @@ _DB_NAMES = frozenset({"session.sqlite", "store.db"})
 _TABLES_SQL = "SELECT name FROM sqlite_master WHERE type = 'table'"
 
 _MANIFEST_SQL = """
-SELECT json_extract(CAST(value AS TEXT), '$.sessionId', '$.createdAtMs', '$.latestRootBlobIdHex')
+SELECT CASE WHEN json_valid(CAST(value AS TEXT))
+            THEN json_extract(CAST(value AS TEXT), '$.sessionId', '$.createdAtMs', '$.latestRootBlobIdHex')
+       END
 FROM ItemTable
-WHERE key = 'agentHost:sessionManifest' AND json_valid(CAST(value AS TEXT))
+WHERE key = 'agentHost:sessionManifest'
+  AND json_valid(CAST(value AS TEXT))
 """
 
 _TURNS_SQL = """
@@ -66,24 +70,41 @@ ORDER BY t.key
 
 _PROMPTS_SQL = """
 SELECT p.key,
-       json_extract(CAST(b.value AS TEXT), '$.id') AS msg_id,
-       (SELECT json_extract(je.value, '$.providerOptions.cursor.modelName')
-        FROM json_each(CAST(b.value AS TEXT), '$.content') AS je
-        WHERE json_extract(je.value, '$.providerOptions.cursor.modelName') IS NOT NULL
-        LIMIT 1) AS model_name
+       CASE WHEN substr(CAST(b.value AS TEXT), 1, 1) = '{'
+                 AND json_valid(CAST(b.value AS TEXT))
+            THEN json_extract(CAST(b.value AS TEXT), '$.id')
+       END AS msg_id,
+       CASE WHEN substr(CAST(b.value AS TEXT), 1, 1) = '{'
+                 AND json_valid(CAST(b.value AS TEXT))
+                 AND json_type(CAST(b.value AS TEXT), '$.content') = 'array'
+            THEN (
+                SELECT CASE WHEN je.type = 'object'
+                            THEN json_extract(je.value, '$.providerOptions.cursor.modelName')
+                       END
+                FROM json_each(CAST(b.value AS TEXT), '$.content') AS je
+                WHERE CASE WHEN je.type = 'object'
+                           THEN json_extract(je.value, '$.providerOptions.cursor.modelName')
+                      END IS NOT NULL
+                LIMIT 1
+            )
+       END AS model_name
 FROM cursorDiskKV p
 JOIN cursorDiskKV b ON b.key = 'agentKv:blob:' || lower(hex(p.value))
 WHERE p.key LIKE 'agentHost:prompt:%'
-  AND substr(CAST(b.value AS TEXT), 1, 1) = '{'
-  AND json_valid(CAST(b.value AS TEXT))
-  AND json_extract(CAST(b.value AS TEXT), '$.role') = 'assistant'
+  AND CASE WHEN substr(CAST(b.value AS TEXT), 1, 1) = '{'
+                AND json_valid(CAST(b.value AS TEXT))
+           THEN json_extract(CAST(b.value AS TEXT), '$.role')
+      END = 'assistant'
 ORDER BY p.key
 """
 
 _ANCHOR_SQL = """
-SELECT json_extract(CAST(value AS TEXT), '$.rootBlobIdHex')
+SELECT CASE WHEN json_valid(CAST(value AS TEXT))
+            THEN json_extract(CAST(value AS TEXT), '$.rootBlobIdHex')
+       END
 FROM ItemTable
-WHERE key LIKE 'agentHost:anchor:%' AND json_valid(CAST(value AS TEXT))
+WHERE key LIKE 'agentHost:anchor:%'
+  AND json_valid(CAST(value AS TEXT))
 """
 
 _BLOB_SQL = "SELECT value FROM cursorDiskKV WHERE key = ?"
@@ -92,21 +113,38 @@ _META_ROW_SQL = "SELECT value FROM meta WHERE key = '0'"
 
 _STORE_PROMPTS_SQL = """
 SELECT id,
-       json_extract(CAST(data AS TEXT), '$.id') AS msg_id,
-       (SELECT json_extract(je.value, '$.providerOptions.cursor.modelName')
-        FROM json_each(CAST(data AS TEXT), '$.content') AS je
-        WHERE json_extract(je.value, '$.providerOptions.cursor.modelName') IS NOT NULL
-        LIMIT 1) AS model_name
+       CASE WHEN substr(CAST(data AS TEXT), 1, 1) = '{'
+                 AND json_valid(CAST(data AS TEXT))
+            THEN json_extract(CAST(data AS TEXT), '$.id')
+       END AS msg_id,
+       CASE WHEN substr(CAST(data AS TEXT), 1, 1) = '{'
+                 AND json_valid(CAST(data AS TEXT))
+                 AND json_type(CAST(data AS TEXT), '$.content') = 'array'
+            THEN (
+                SELECT CASE WHEN je.type = 'object'
+                            THEN json_extract(je.value, '$.providerOptions.cursor.modelName')
+                       END
+                FROM json_each(CAST(data AS TEXT), '$.content') AS je
+                WHERE CASE WHEN je.type = 'object'
+                           THEN json_extract(je.value, '$.providerOptions.cursor.modelName')
+                      END IS NOT NULL
+                LIMIT 1
+            )
+       END AS model_name
 FROM blobs
-WHERE substr(CAST(data AS TEXT), 1, 1) = '{'
-  AND json_valid(CAST(data AS TEXT))
-  AND json_extract(CAST(data AS TEXT), '$.role') = 'assistant'
+WHERE CASE WHEN substr(CAST(data AS TEXT), 1, 1) = '{'
+                AND json_valid(CAST(data AS TEXT))
+           THEN json_extract(CAST(data AS TEXT), '$.role')
+      END = 'assistant'
 """
 
 _STORE_STATE_SQL = """
 SELECT id, data
 FROM blobs
-WHERE substr(CAST(data AS TEXT), 1, 1) != '{'
+WHERE CASE WHEN substr(CAST(data AS TEXT), 1, 1) = '{'
+           THEN json_valid(CAST(data AS TEXT))
+           ELSE 0
+      END = 0
 """
 
 
@@ -184,11 +222,8 @@ def _uri_basename(value: str) -> str | None:
     """Basename of a workspace URI. The full path is not retained."""
     text = value.strip()
     if text.lower().startswith("file://"):
-        text = text[7:]
-    text = urllib.parse.unquote(text).strip()
-    if text.lower().startswith("file://"):
-        text = text[7:]
-    text = text.rstrip("/\\")
+        text = urllib.parse.urlsplit(text).path
+    text = urllib.parse.unquote(text).strip().rstrip("/\\")
     return path_basename(text)
 
 
@@ -453,7 +488,7 @@ def _parse_framed_root(blob: memoryview) -> tuple[_ProtoState, int, int] | None:
     if json_len > len(blob) - 4:
         return None
     try:
-        header = json.loads(bytes(blob[4:4 + json_len]))
+        header = json.loads(bytes(blob[4:4 + json_len]).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return None
     if not isinstance(header, dict):
@@ -482,6 +517,8 @@ class GrokCollector(BaseCollector):
 
     def discover(self, source: Path) -> list[Path]:
         src = Path(source)
+        if src.is_symlink():
+            return []
         if src.is_file():
             if not is_sqlite_file(src):
                 raise ValueError(f"not an SQLite database: {src.name}")
@@ -529,17 +566,33 @@ class GrokCollector(BaseCollector):
             if inode_replaced(checkpoint.inode, inode):
                 reset = "replaced"
 
+        wal_path = path.with_name(path.name + "-wal")
+        had_wal = wal_path.exists()
         with closing(connect_readonly(path)) as conn:
             tables = _table_names(conn)
             if "ItemTable" in tables and "cursorDiskKV" in tables:
+                check_schema(conn, path, "ItemTable", frozenset({"key", "value"}), "a Grok session")
+                check_schema(conn, path, "cursorDiskKV", frozenset({"key", "value"}), "a Grok session")
                 events, rows_scanned, bad, high_ms = self._read_session(conn, path)
             elif "meta" in tables and "blobs" in tables:
+                check_schema(conn, path, "meta", frozenset({"key", "value"}), "a Cursor/Grok chat")
+                check_schema(conn, path, "blobs", frozenset({"id", "data"}), "a Cursor/Grok chat")
                 events, rows_scanned, bad, high_ms = self._read_store(conn, path)
             else:
                 raise ValueError(
                     f"{path.name}: expected Grok/Cursor session tables "
                     "(ItemTable+cursorDiskKV or meta+blobs)"
                 )
+        # Opening a cleanly-checkpointed WAL database with ?mode=ro can materialize an
+        # empty 0-byte -wal sidecar; fold its mtime in so the next sync fast-skips.
+        if not had_wal:
+            try:
+                wst = wal_path.stat()
+            except OSError:
+                pass
+            else:
+                if wst.st_size == 0:
+                    mtime = max(mtime, wst.st_mtime_ns)
 
         state = FileState(
             inode=inode,
@@ -606,10 +659,8 @@ class GrokCollector(BaseCollector):
                 bad += 1
                 continue
             stamp = _parse_turn_ts(view)
-            if stamp is None:
-                bad += 1
-                continue
-            turn_ts[index] = stamp
+            if stamp is not None:
+                turn_ts[index] = stamp
 
         calls: list[tuple[int, Any]] = []
         for key, _msg_id, model_name in conn.execute(_PROMPTS_SQL):
@@ -672,9 +723,11 @@ class GrokCollector(BaseCollector):
 
         def emit(ts_ms: int, prompt_idx: int, model: Any, tokens: int) -> None:
             nonlocal high_ms
+            count = tokens if isinstance(tokens, int) and tokens > 0 else 0
+            if count <= 0:
+                return
             if ts_ms > high_ms:
                 high_ms = ts_ms
-            count = tokens if isinstance(tokens, int) and tokens > 0 else 0
             events.append(
                 UsageEvent(
                     timestamp=ms_to_utc(ts_ms),
@@ -789,7 +842,7 @@ class GrokCollector(BaseCollector):
         else:
             root_key = _norm_id(latest_root)
             root = by_id.get(root_key) if root_key is not None else None
-            pool = [root] if root is not None and root.used_tokens > 0 else []
+            pool = [root] if root is not None and root.used_tokens > 0 and root.msg_refs else []
 
         best: dict[int, _ProtoState] = {}
         for state in pool:
@@ -841,6 +894,8 @@ class GrokCollector(BaseCollector):
                     except (OverflowError, ValueError):
                         bad += 1
                         continue
+                    if estimated <= 0:
+                        continue
                     if ts_ms > high_ms:
                         high_ms = ts_ms
                     events.append(
@@ -852,7 +907,7 @@ class GrokCollector(BaseCollector):
                             session_id=session_id,
                             request_id=session_id,
                             message_id=f"context_est:b{ref[:16]}",
-                            input_tokens=estimated if estimated > 0 else 0,
+                            input_tokens=estimated,
                         )
                     )
                     emitted.add(ref)

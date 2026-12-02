@@ -139,7 +139,7 @@ def test_load_sources_missing_file(tmp_path):
 
 def test_example_config_is_valid_and_gitignore_covers_phase3():
     specs = load_sources(PROJECT_ROOT / "sources.example.json")
-    assert {s.tool for s in specs} == {"claude-code", "antigravity", "opencode", "codex", "t3"}
+    assert {s.tool for s in specs} == {"claude-code", "antigravity", "opencode", "codex", "grok", "t3"}
     ignored = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8").split()
     for entry in ("sources.json", "logs/", "backups/", "data/"):
         assert entry in ignored

@@ -137,40 +137,51 @@ def _session_parent() -> str:
     return f"/Users/demo/secret_{SESSION_CANARY}_parent/alpha-proj"
 
 
+def _session_uri() -> str:
+    return "file://" + _session_parent()
+
+
+def _assistant_msg(msg_id: str, model: str, canary: str, *, include_tool_call: bool = False) -> dict:
+    blocks: list[dict] = [
+        {"type": "reasoning", "text": f"thinking {msg_id} {canary}"},
+        {
+            "type": "text",
+            "text": f"assistant {msg_id} {canary}",
+            "providerOptions": {"cursor": {"modelName": model}},
+        },
+    ]
+    if include_tool_call:
+        blocks.append(
+            {
+                "type": "tool-call",
+                "toolName": "shell",
+                "args": {"cmd": f"echo {canary}"},
+            }
+        )
+    return {"id": msg_id, "role": "assistant", "content": blocks}
+
+
 def _session_messages() -> list[dict]:
     c = SESSION_CANARY
     haiku = "claude-haiku-5-5-thinking-high"
 
-    def user(idx: int, content: str, **extra: object) -> dict:
-        row = {"idx": idx, "role": "user", "content": content}
-        row.update(extra)
-        return row
+    def user(idx: int, content: str, *, role: str = "user") -> dict:
+        return {"id": f"msg-{idx}", "role": role, "content": content}
 
-    def assistant(idx: int, model: str) -> dict:
-        return {
-            "idx": idx,
-            "role": "assistant",
-            "model": model,
-            "content": f"assistant {idx} {c}",
-            "thinking": f"thinking {idx} {c}",
-        }
-
-    first = assistant(1, haiku)
-    first["toolCalls"] = [{"name": "shell", "args": f"echo {c}"}]
     return [
         user(0, f"user prompt 0 {c}"),
-        first,
-        user(2, f"tool result 2 {c}", toolResult=True),
-        assistant(3, haiku),
+        _assistant_msg("msg-1", haiku, c, include_tool_call=True),
+        user(2, f"tool result 2 {c}", role="tool"),
+        _assistant_msg("msg-3", haiku, c),
         user(4, f"user prompt 4 {c}"),
-        assistant(5, "grok-4.7-high"),
-        assistant(6, "grok-4.7-high"),
+        _assistant_msg("msg-5", "grok-4.7-high", c),
+        _assistant_msg("msg-6", "grok-4.7-high", c),
         user(7, f"user prompt 7 {c}"),
-        assistant(8, "grok-4.7-high"),
+        _assistant_msg("msg-8", "grok-4.7-high", c),
         user(9, f"user prompt 9 {c}"),
-        assistant(10, "grok-4.7-xhigh"),
+        _assistant_msg("msg-10", "grok-4.7-xhigh", c),
         user(11, f"user prompt 11 {c}"),
-        assistant(12, "grok-4.7-high-fast"),
+        _assistant_msg("msg-12", "grok-4.7-high-fast", c),
     ]
 
 
@@ -178,28 +189,33 @@ def _message_blob(row: dict) -> bytes:
     return _json_bytes(row)
 
 
-def _turn_root(
+def _framed_state_root(
     *,
-    turn_idx: int,
     turns: tuple[int, int] | list[int],
     body: tuple[int, int] | list[int],
     used_tokens: int,
-    ts_ms: int,
-    msg_blobs: list[bytes],
+    started_ms: int,
+    use_breakdown_fallback: bool = False,
 ) -> bytes:
     header = {
         "turns": [int(turns[0]), int(turns[1])],
         "body": [int(body[0]), int(body[1])],
-        "usedTokens": used_tokens,
-        "messageBlobIds": [_sha256(blob).hex() for blob in msg_blobs],
-        "startedMs": ts_ms,
     }
-    proto = encode_turn_proto(
-        started_ms=ts_ms,
-        ended_ms=ts_ms,
-        request_id=f"req-fx-{turn_idx + 1}",
+    proto = encode_state_proto(
+        used_tokens=used_tokens,
+        workspace_uri=_session_uri(),
+        started_ms=started_ms,
+        use_breakdown_fallback=use_breakdown_fallback,
     )
     return frame_root_blob(header, proto)
+
+
+def _put_item(conn: sqlite3.Connection, key: str, value: bytes) -> None:
+    conn.execute(
+        "INSERT INTO ItemTable(key, value) VALUES(?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
 
 
 def _put_kv(conn: sqlite3.Connection, key: str, value: bytes) -> None:
@@ -210,10 +226,11 @@ def _put_kv(conn: sqlite3.Connection, key: str, value: bytes) -> None:
     )
 
 
-def _store_blob(conn: sqlite3.Connection, data: bytes) -> str:
-    blob_id = _sha256(data).hex()
+def _store_blob(conn: sqlite3.Connection, data: bytes) -> tuple[bytes, str]:
+    digest = _sha256(data)
+    blob_id = digest.hex()
     _put_kv(conn, f"agentKv:blob:{blob_id}", data)
-    return blob_id
+    return digest, blob_id
 
 
 def _connect(path: Path) -> sqlite3.Connection:
@@ -247,28 +264,43 @@ def build_session_db(session_dir: Path, *, session_id: str = "sess-fx-grok-0001"
         conn.execute(
             "CREATE TABLE cursorDiskKV(key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)"
         )
-        for blob in msg_blobs:
-            _store_blob(conn, blob)
+        for idx, blob in enumerate(msg_blobs):
+            digest, _blob_id = _store_blob(conn, blob)
+            _put_kv(conn, f"agentHost:prompt:{idx:012d}", digest)
         latest = ""
         for spec in _SESSION_TURNS:
-            body = spec["body"]
-            root = _turn_root(
-                turn_idx=int(spec["idx"]),
-                turns=spec["turns"],
-                body=body,
-                used_tokens=int(spec["used_tokens"]),
-                ts_ms=int(spec["ts"]),
-                msg_blobs=msg_blobs[body[0] : body[1]],
+            turn_idx = int(spec["idx"])
+            ts_ms = int(spec["ts"])
+            turn_proto = encode_turn_proto(
+                started_ms=ts_ms,
+                ended_ms=ts_ms,
+                request_id=f"req-fx-{turn_idx + 1}",
             )
-            latest = _store_blob(conn, root)
-            _put_kv(conn, f"agentHost:anchor:{latest}", f"agentKv:blob:{latest}".encode("utf-8"))
+            turn_digest, _turn_hex = _store_blob(conn, turn_proto)
+            _put_kv(conn, f"agentHost:turns:{turn_idx:012d}", turn_digest)
+
+            root = _framed_state_root(
+                turns=spec["turns"],
+                body=spec["body"],
+                used_tokens=int(spec["used_tokens"]),
+                started_ms=created_at,
+                use_breakdown_fallback=(turn_idx == 2),
+            )
+            _root_digest, latest = _store_blob(conn, root)
+            _put_item(
+                conn,
+                f"agentHost:anchor:{turn_idx:012d}",
+                _json_bytes({"rootBlobIdHex": latest}),
+            )
+        # Corrupt framed root blob referenced by an anchor exercises bad_lines accounting.
         _put_kv(conn, "agentKv:blob:deadbeef", b"\xff\xff\xff\xffbad")
-        _put_kv(conn, "agentHost:anchor:corrupt", b"agentKv:blob:deadbeef")
-        manifest = _session_manifest(session_id, created_at, latest)
-        conn.execute(
-            "INSERT INTO ItemTable(key, value) VALUES(?, ?)",
-            ("agentHost:sessionManifest", _json_bytes(manifest)),
+        _put_item(
+            conn,
+            "agentHost:anchor:000000000099",
+            _json_bytes({"rootBlobIdHex": "deadbeef"}),
         )
+        manifest = _session_manifest(session_id, created_at, latest)
+        _put_item(conn, "agentHost:sessionManifest", _json_bytes(manifest))
         conn.commit()
     finally:
         conn.close()
@@ -299,37 +331,32 @@ def append_session_turn(
     db_path = session_dir / "session.sqlite"
     meta_path = session_dir / "meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    messages = _session_messages()
-    extra = {
-        "idx": prompt_idx,
-        "role": "assistant",
-        "model": model,
-        "content": f"assistant {prompt_idx} {SESSION_CANARY}",
-        "thinking": f"thinking {prompt_idx} {SESSION_CANARY}",
-    }
-    prior_blobs = [_message_blob(row) for row in messages]
-    new_blob = _message_blob(extra)
-    body = (9, prompt_idx + 1)
-    selected = prior_blobs[body[0] : prompt_idx] + [new_blob]
-    root = _turn_root(
-        turn_idx=turn_idx,
+    new_blob = _message_blob(_assistant_msg(f"msg-{prompt_idx}", model, SESSION_CANARY))
+    turn_proto = encode_turn_proto(
+        started_ms=ts_ms,
+        ended_ms=ts_ms,
+        request_id=f"req-fx-{turn_idx + 1}",
+    )
+    root = _framed_state_root(
         turns=(0, turn_idx + 1),
-        body=body,
+        body=(9, prompt_idx + 1),
         used_tokens=used_tokens,
-        ts_ms=ts_ms,
-        msg_blobs=selected,
+        started_ms=int(meta["createdAtMs"]),
     )
     conn = _connect(db_path)
     try:
-        _store_blob(conn, new_blob)
-        latest = _store_blob(conn, root)
-        _put_kv(conn, f"agentHost:anchor:{latest}", f"agentKv:blob:{latest}".encode("utf-8"))
-        manifest = _session_manifest(str(meta["sessionId"]), int(meta["createdAtMs"]), latest)
-        conn.execute(
-            "INSERT INTO ItemTable(key, value) VALUES(?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            ("agentHost:sessionManifest", _json_bytes(manifest)),
+        msg_digest, _ = _store_blob(conn, new_blob)
+        _put_kv(conn, f"agentHost:prompt:{prompt_idx:012d}", msg_digest)
+        turn_digest, _ = _store_blob(conn, turn_proto)
+        _put_kv(conn, f"agentHost:turns:{turn_idx:012d}", turn_digest)
+        _root_digest, latest = _store_blob(conn, root)
+        _put_item(
+            conn,
+            f"agentHost:anchor:{turn_idx:012d}",
+            _json_bytes({"rootBlobIdHex": latest}),
         )
+        manifest = _session_manifest(str(meta["sessionId"]), int(meta["createdAtMs"]), latest)
+        _put_item(conn, "agentHost:sessionManifest", _json_bytes(manifest))
         conn.commit()
     finally:
         conn.close()
@@ -353,21 +380,9 @@ def _store_message_rows() -> list[dict]:
     c = STORE_CANARY
     return [
         {"id": "u0", "role": "user", "content": f"user {c}"},
-        {
-            "id": "a1",
-            "role": "assistant",
-            "model": "grok-4.7-low-fast",
-            "content": f"assistant {c}",
-            "thinking": f"thinking {c}",
-        },
+        _assistant_msg("a1", "grok-4.7-low-fast", c),
         {"id": "u1", "role": "user", "content": f"user 2 {c}"},
-        {
-            "id": "a2",
-            "role": "assistant",
-            "model": "cursor-grok-4.6-high-fast",
-            "content": f"assistant 2 {c}",
-            "thinking": f"thinking {c}",
-        },
+        _assistant_msg("a2", "cursor-grok-4.6-high-fast", c),
     ]
 
 
@@ -471,13 +486,7 @@ def append_store_step(
     created_ms = int(meta["createdAtMs"])
     rows = _store_message_rows()
     blobs = [_json_bytes(row) for row in rows]
-    extra = {
-        "id": "a3",
-        "role": "assistant",
-        "model": model,
-        "content": f"assistant 3 {STORE_CANARY}",
-        "thinking": f"thinking {STORE_CANARY}",
-    }
+    extra = _assistant_msg("a3", model, STORE_CANARY)
     extra_blob = _json_bytes(extra)
     refs = [_sha256(blob) for blob in blobs] + [_sha256(extra_blob)]
     state = _state_blob(refs, used_tokens=used_tokens, started_ms=created_ms)

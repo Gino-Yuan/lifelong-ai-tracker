@@ -145,7 +145,7 @@ src/lifelong_tracker/
   collectors/sqlite_source.py    shared read-only SQLite base: ro URI, signature + high-water mark
   collectors/opencode.py         OpenCode opencode.db reader (json_extract of metadata only)
   collectors/codex.py            Codex state_5.sqlite reader (threads metadata columns only)
-  collectors/grok.py             Grok session.sqlite / Cursor store.db reader (json_extract of metadata only)
+  collectors/grok.py             Grok session.sqlite / Cursor store.db reader (metadata-only SQLite + protobuf)
   collectors/placeholders.py     T3Collector (refuses until samples exist)
   sync.py                        collector -> storage, one transaction per file
   sources.py                     sources.json loader + fault-tolerant sync_all
@@ -407,15 +407,17 @@ A step that is written again merges into one row through the MAX-per-field UPSER
 - Each database is opened with a `file:…?mode=ro` URI (the path is percent-encoded), then `PRAGMA query_only = ON` and `PRAGMA trusted_schema = OFF`.
 - The tracker never writes to these files.
 
-**Which fields are read.** Only whitelisted metadata is selected. The context size is taken with SQL `json_extract` of `used_tokens`, so the JSON document and any prompt or reply text stay inside SQLite and never reach Python. No other JSON keys are extracted.
+**Which fields are read.** Only whitelisted metadata is read. Assistant message rows have only `$.id` and `$.content[*].providerOptions.cursor.modelName` extracted inside SQLite via `json_extract` + `json_each`, so prompt text, responses, thinking text and tool arguments never reach Python. Context token totals (`used_tokens`), turn timestamps, and workspace basenames are parsed from whitelisted protobuf fields in state/turn metadata blobs, skipping unlisted fields by byte offset without decoding them.
 
-From `session.sqlite` the whitelist is:
-- session id, model-call id, call timestamp, and model name;
-- `used_tokens` (the prompt-context snapshot), via `json_extract`.
+From `session.sqlite` (and optional sibling `meta.json`) the whitelist is:
+- session id (`agentHost:sessionManifest` / `meta.json`), project basename (`workspacePaths[0]` / workspace URI), and turn timestamps (`agentHost:turns:*`);
+- assistant prompt index and `modelName` via SQLite `json_extract` + `json_each`;
+- prompt-context `used_tokens` and turn/body span bounds from anchor / latest-root state blobs.
 
-From `store.db` the whitelist is the same kind of metadata:
-- session id, model-call id, call timestamp, and model name;
-- `used_tokens`, via `json_extract`. Conversation text is not selected.
+From `store.db` (and optional sibling `meta.json`) the whitelist is:
+- `agentId`, `latestRootBlobId`, `createdAt` from `meta` (never `name` or `blobEncryptionKey`), and `cwd` basename from `meta.json`;
+- assistant blob id and `modelName` via SQLite `json_extract` + `json_each`;
+- completed state blobs' 32-byte message ref hashes, `used_tokens`, workspace basename and start timestamp (streaming field-4 payloads are skipped without decoding).
 
 > **These databases store a context snapshot, not a per-call split.** `used_tokens` is the size of the prompt context, not separate input / output / reasoning / cache counts. Each model call becomes one event with that snapshot in `input_tokens`, the other four categories at 0, and a `message_id` of `context_est:*`. These rows are priced at the same **90/8/2 blended rate** as Codex (`0.90 × cache_read + 0.08 × input + 0.02 × output` per 1M tokens) and are left out of the global Cache Hit %. A Grok model logged by a tool that does record the five categories (OpenCode) keeps exact pricing; only these session-database rows are estimates.
 

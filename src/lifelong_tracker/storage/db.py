@@ -259,9 +259,10 @@ class RepriceResult:
 
 
 # Same rule as pricing.is_blended_total, in SQL: Codex thread_total and Grok
-# context_est:% input-only rows. Used by both reprice() and pricing_drift().
+# context_est:* input-only rows. Used by both reprice() and pricing_drift().
 _CODEX_BLEND_SQL = (
-    "(((tool = 'codex' AND message_id = 'thread_total') OR (tool = 'grok' AND message_id LIKE 'context_est:%'))"
+    "(((tool = 'codex' AND message_id = 'thread_total')"
+    " OR (tool = 'grok' AND substr(message_id, 1, 12) = 'context_est:'))"
     " AND output_tokens = 0 AND thinking_tokens = 0 AND cache_read_tokens = 0 AND cache_write_tokens = 0)"
 )
 

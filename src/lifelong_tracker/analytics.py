@@ -41,12 +41,13 @@ _TOTAL = (
     "(input_tokens + output_tokens + thinking_tokens + cache_read_tokens + cache_write_tokens)"
 )
 # Rows that carry only a grand total and no cache breakdown. Both Codex thread
-# totals and Grok local context estimates (context_est:%) lack a cache breakdown
+# totals and Grok local context estimates (context_est:*) lack a cache breakdown
 # (stored as input_tokens). Counting them in the cache hit rate would read as a
 # 0% hit and drag every blend down, so the hit rate leaves them out. Every other
 # metric still includes them.
 _NO_CACHE_BREAKDOWN = (
-    "(((tool = 'codex' AND message_id = 'thread_total') OR (tool = 'grok' AND message_id LIKE 'context_est:%')) AND cache_read_tokens = 0)"
+    "(((tool = 'codex' AND message_id = 'thread_total')"
+    " OR (tool = 'grok' AND substr(message_id, 1, 12) = 'context_est:')) AND cache_read_tokens = 0)"
 )
 _AGG = f"""
     COUNT(*)                                              AS events,
