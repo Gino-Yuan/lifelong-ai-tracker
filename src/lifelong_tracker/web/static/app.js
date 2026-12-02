@@ -298,7 +298,6 @@
     $("export-csv").href = `/api/export?${qs({ format: "csv" })}`;
     $("export-json").href = `/api/export?${qs({ format: "json" })}`;
     $("export-card").href = `/api/card?${qs({ download: "1" })}`;
-    $("rank-key-head").textContent = groupedBreakdown() ? "Model family" : DIM_LABEL[state.by];
     const groupBox = $("group-variants");
     groupBox.checked = state.group;
     groupBox.disabled = state.by !== "model";
@@ -509,7 +508,12 @@
   }
   function showError(err) {
     console.error(err);
-    setAlert("error", "Could not load data", [String(err.message || err)]);
+    const raw = String(err.message || err);
+    const offline = /load failed|failed to fetch|networkerror/i.test(raw);
+    const msg = offline
+      ? `${raw} — the local server is not running (run \`tracker open\` in a terminal and keep it open)`
+      : raw;
+    setAlert("error", "Could not load data", [msg]);
   }
 
   // ------------------------------------------------------------------ overview
@@ -523,7 +527,7 @@
     const allUnsplit = noBreakdown && unsplit >= t.total_tokens && t.total_tokens > 0;
     $("kpi-tokens").textContent = fmtCompact(t.total_tokens);
     $("kpi-tokens-sub").textContent = allUnsplit
-      ? `${fmtInt(t.total_tokens)} tokens · total only (no category split)`
+      ? `${fmtInt(t.total_tokens)} tokens · unsplit total`
       : `${fmtInt(t.total_tokens)} tokens · ${fmtPct(t.output_ratio)} output`;
     const cmp = ov.comparison;
     renderDelta("kpi-cost-delta", cmp, cmp && cmp.cost_pct_change, t.cost_usd, cmp && fmtUsd(cmp.prev_cost_usd));
@@ -555,6 +559,7 @@
     const legend = $("mix-legend");
     bar.replaceChildren();
     legend.replaceChildren();
+    legend.classList.toggle("single", allUnsplit);
     const scope = scopeText();
     $("mix-meta").textContent = `${ov.range_label}${scope ? " · " + scope : ""} · ${fmtInt(t.total_tokens)} tokens` +
       (allUnsplit ? " · no category split" : "");
@@ -922,6 +927,9 @@
 
   // ------------------------------------------------------------------ breakdown
   function renderBreakdown(bd) {
+    $("rank-key-head").textContent = (bd.by === "model" && bd.group_variants)
+      ? "Model family"
+      : (DIM_LABEL[bd.by] || bd.by);
     const body = $("rank-table").querySelector("tbody");
     const rows = bd.rows.slice(0, RANK_ROWS);
     if (!rows.length) {
