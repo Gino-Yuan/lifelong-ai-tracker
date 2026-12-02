@@ -6,12 +6,20 @@ from lifelong_tracker.collectors.antigravity import AntigravityCollector
 from lifelong_tracker.collectors.base import BaseCollector, FileScan, JsonlCollector
 from lifelong_tracker.collectors.claude_code import ClaudeCodeCollector
 from lifelong_tracker.collectors.codex import CodexCollector
+from lifelong_tracker.collectors.grok import GrokCollector
 from lifelong_tracker.collectors.opencode import OpenCodeCollector
 from lifelong_tracker.collectors.placeholders import T3Collector
 
 COLLECTORS: dict[str, type[BaseCollector]] = {
     cls.tool: cls
-    for cls in (ClaudeCodeCollector, AntigravityCollector, OpenCodeCollector, CodexCollector, T3Collector)
+    for cls in (
+        ClaudeCodeCollector,
+        AntigravityCollector,
+        OpenCodeCollector,
+        CodexCollector,
+        GrokCollector,
+        T3Collector,
+    )
 }
 
 
@@ -39,6 +47,7 @@ __all__ = [
     "ClaudeCodeCollector",
     "CodexCollector",
     "FileScan",
+    "GrokCollector",
     "JsonlCollector",
     "OpenCodeCollector",
     "T3Collector",
