@@ -1,6 +1,6 @@
 # Lifelong AI Tracker
 
-A local, offline ledger of AI coding-tool token usage: Claude Code, Antigravity, Codex and OpenCode. It runs on Python 3.11+ and SQLite on macOS, Linux and Windows. It comes with:
+A local, offline ledger of AI coding-tool token usage: Claude Code, Antigravity, Codex, OpenCode and Grok. It runs on Python 3.11+ and SQLite on macOS, Linux and Windows. It comes with:
 
 - a dashboard on your own machine;
 - CSV / JSON export;
@@ -53,6 +53,7 @@ These are the paths `tracker init` suggests. The tracker never looks at them on 
 | Antigravity | `antigravity` | `~/.gemini/antigravity/brain` | `~/.gemini/antigravity/brain` | `%USERPROFILE%\.gemini\antigravity\brain` | folder of conversations |
 | Codex | `codex` | `~/.codex/state_5.sqlite` | `~/.codex/state_5.sqlite` | `%USERPROFILE%\.codex\state_5.sqlite` | SQLite file (or its folder) |
 | OpenCode | `opencode` | `~/.local/share/opencode/opencode.db` | `~/.local/share/opencode/opencode.db` | `%LOCALAPPDATA%\opencode\opencode.db` | SQLite file (or its folder) |
+| Grok | `grok` | `~/.grok/agent-host-daemon/sessions` | `~/.grok/agent-host-daemon/sessions` | `%USERPROFILE%\.grok\agent-host-daemon\sessions` | folder of session SQLite stores (also supports `~/.cursor/chats` `store.db`) |
 
 `sources.json` expands `~` but not `%VARS%`, so `tracker init` stores the Windows paths in `~` form, such as `~/AppData/Local/opencode/opencode.db`. Relative paths are resolved against the folder `sources.json` is in. The SQLite sources are always opened read-only.
 
@@ -101,6 +102,13 @@ These limits are deliberate trade-offs, not bugs that are waiting to be fixed.
    - add a dated segment with `effective_from` (see [Dated prices](#key-semantics)), so usage before the change keeps the old rate.
 
    Repricing rewrites only `cost_usd`; raw token counts are never touched. Earlier versions shipped a guessed price for the model name `unknown`, which is used when a tool logs no model name. That entry is gone. If your ledger has `unknown` rows, they now show under *Unpriced*. Click **Set Price** on them if you want an estimate.
+4. **Grok and Cursor session databases store context snapshots, not a token split.** Local Grok Build Desktop databases (`session.sqlite` under `~/.grok/agent-host-daemon/sessions`) and Cursor/Grok CLI chat databases (`store.db` under `~/.cursor/chats`) record a prompt-context snapshot (`used_tokens`) for each model call. They do not record exact per-call input / output / reasoning / cache counts. So for each call:
+   - **One event:** the tracker records an input-only event whose id is `context_est:*` (the whole `used_tokens` snapshot is stored as input tokens; the other four categories stay 0).
+   - **Cost:** it estimates the cost at the same 90/8/2 blended rate as Codex (`0.90 × cache_read + 0.08 × input + 0.02 × output` per 1M tokens).
+   - **Cache Hit %:** these rows are left out of the global Cache Hit %. When every row in scope is a Grok/Cursor context estimate or a Codex thread total, the card shows `—`.
+   - **Exact tokens elsewhere:** a Grok model used in a tool that logs all five categories, such as OpenCode, is still priced with those exact rates. The blended estimate applies only to these session-database snapshots.
+
+   Treat this Grok cost as an estimate. See [Grok collector](#grok-collector).
 
 **Non-goals:**
 
@@ -137,6 +145,7 @@ src/lifelong_tracker/
   collectors/sqlite_source.py    shared read-only SQLite base: ro URI, signature + high-water mark
   collectors/opencode.py         OpenCode opencode.db reader (json_extract of metadata only)
   collectors/codex.py            Codex state_5.sqlite reader (threads metadata columns only)
+  collectors/grok.py             Grok session.sqlite / Cursor store.db reader (json_extract of metadata only)
   collectors/placeholders.py     T3Collector (refuses until samples exist)
   sync.py                        collector -> storage, one transaction per file
   sources.py                     sources.json loader + fault-tolerant sync_all
@@ -153,6 +162,7 @@ tests/
   fixtures/antigravity/brain/…   fabricated Antigravity transcripts (+ transcript_full / decoys)
   fixtures/opencode/build_opencode_db.py  builds a fabricated opencode.db in code (fake IDs, content canary)
   fixtures/codex/build_codex_db.py        builds a fabricated state_5.sqlite in code (fake IDs, content canary)
+  fixtures/grok/build_grok_db.py          builds fabricated session.sqlite and store.db in code (fake IDs, content canary)
   fixtures/pricing_test.json     frozen test prices
   fixtures/js/stub_dom.js        shared JavaScriptCore stub DOM (fetch is routed to the scenario)
   fixtures/js/pricing_smoke.js   click-through of the Model Pricing modal
@@ -184,7 +194,7 @@ Replays of the same message in a resumed session's file collapse into the existi
 - `stats` lists unpriced models in red at the end.
 
 **Metrics.**
-- Cache hit % = CacheRead / (Input + CacheRead + CacheWrite). Codex thread totals with no cache breakdown (`thread_total`, cache read 0) are left out, so they don't drag the All Tools rate down. When every row in scope is one of them, the rate is `null` and the card shows `—` with *No cache breakdown*.
+- Cache hit % = CacheRead / (Input + CacheRead + CacheWrite). Codex thread totals with no cache breakdown (`thread_total`, cache read 0) and Grok/Cursor context estimates (`context_est:*`, input-only `used_tokens` snapshots) are left out, so they don't drag the All Tools rate down. When every row in scope is one of them, the rate is `null` and the card shows `—` with *No cache breakdown*.
 - Output share = Output / Total.
 - $/M tokens = cost / priced tokens.
 - Every ratio returns 0 when its denominator is 0.
@@ -230,7 +240,7 @@ Replays of the same message in a resumed session's file collapse into the existi
 | `GET /api/hourly` | `range` - 24 local-hour buckets |
 | `GET /api/export` | `format=csv\|json`, `range` - per-event metadata rows as a download |
 | `GET /api/card` | `range`, `download=1` - the SVG report card (`image/svg+xml`) |
-| `GET /api/pricing` | the current price table: `currency`, `unit` (`per_million_tokens`), `unit_label`, `updated` (`_meta.updated`, else the file's date), `count`, `used_count`, `providers` (Claude / Gemini / GPT / Other with counts) and `models` (`model, provider, input, output, thinking, cache_read, cache_write` at the latest price, `used` = the ledger has events priced by this row (tier variants count for their base row), `effective_from` of that price or null, and `history` = the older dated prices), grouped by provider then by name (digit runs compare as numbers). Read-only; no file paths |
+| `GET /api/pricing` | the current price table: `currency`, `unit` (`per_million_tokens`), `unit_label`, `updated` (`_meta.updated`, else the file's date), `count`, `used_count`, `providers` (Claude / Gemini / GPT / Grok / Other with counts) and `models` (`model, provider, input, output, thinking, cache_read, cache_write` at the latest price, `used` = the ledger has events priced by this row (tier variants count for their base row), `effective_from` of that price or null, and `history` = the older dated prices), grouped by provider then by name (digit runs compare as numbers). Read-only; no file paths |
 | `POST /api/pricing` | JSON `{model, input, output, thinking?, cache_read, cache_write}` (USD / 1M, each ≥ 0) - saves to `pricing.json` and reprices. Unknown fields, negative or non-numeric values, and bad names return 422 |
 | `GET /api/subscriptions` | per registered tool: `periods` (`start`, `end` or null, `monthly_usd`, `ongoing`), `legacy` (an undated number), `monthly_usd` in force today; plus `today`, `writable`, `configured`, `error` (a broken file), `days_per_month`, `max_monthly_usd`, `max_periods`. Read-only |
 | `POST /api/subscriptions` | JSON `{subscriptions: {tool: [{start, end, monthly_usd}, ...] \| USD}}` - known tool ids only, `start` `YYYY-MM-DD`, `end` `YYYY-MM-DD` ≥ start or null (ongoing), fee 0 to 10,000, at most 48 periods per tool, no overlapping periods within a tool. The legacy `{fees: {tool: USD}}` body is still accepted. Replaces `subscriptions.json` atomically (top-level `_` keys are kept). 422 on bad values, 503 when the server has no subscriptions path |
@@ -388,6 +398,35 @@ A step that is written again merges into one row through the MAX-per-field UPSER
 | tokens | `input_tokens = tokens_used`; rows with `tokens_used` NULL or `<= 0` are skipped |
 
 **Incremental sync.** The same signature check and `ms:<n>` high-water mark as OpenCode, using `COALESCE(updated_at_ms, created_at_ms, created_at * 1000)`. When a thread grows, its row is re-read and the MAX-per-field UPSERT (`ON CONFLICT DO UPDATE`) replaces the stored total. A total never shrinks.
+
+## Grok collector
+
+`--tool grok` reads a folder of session SQLite stores. `tracker init` suggests `~/.grok/agent-host-daemon/sessions` (Grok Build Desktop), which holds one `session.sqlite` per session. The same collector also reads a Cursor/Grok CLI chats folder, `~/.cursor/chats`, whose database is `store.db`. In `sources.json`, `"path"` may point at the folder or at one database file.
+
+**Read-only by construction** (shared with OpenCode and Codex, `collectors/sqlite_source.py`).
+- Each database is opened with a `file:…?mode=ro` URI (the path is percent-encoded), then `PRAGMA query_only = ON` and `PRAGMA trusted_schema = OFF`.
+- The tracker never writes to these files.
+
+**Which fields are read.** Only whitelisted metadata is selected. The context size is taken with SQL `json_extract` of `used_tokens`, so the JSON document and any prompt or reply text stay inside SQLite and never reach Python. No other JSON keys are extracted.
+
+From `session.sqlite` the whitelist is:
+- session id, model-call id, call timestamp, and model name;
+- `used_tokens` (the prompt-context snapshot), via `json_extract`.
+
+From `store.db` the whitelist is the same kind of metadata:
+- session id, model-call id, call timestamp, and model name;
+- `used_tokens`, via `json_extract`. Conversation text is not selected.
+
+> **These databases store a context snapshot, not a per-call split.** `used_tokens` is the size of the prompt context, not separate input / output / reasoning / cache counts. Each model call becomes one event with that snapshot in `input_tokens`, the other four categories at 0, and a `message_id` of `context_est:*`. These rows are priced at the same **90/8/2 blended rate** as Codex (`0.90 × cache_read + 0.08 × input + 0.02 × output` per 1M tokens) and are left out of the global Cache Hit %. A Grok model logged by a tool that does record the five categories (OpenCode) keeps exact pricing; only these session-database rows are estimates.
+
+**Field mapping.**
+
+| Event field | Value |
+|---|---|
+| `tool` | `grok` |
+| `message_id` | `context_est:*` (one event per model call) |
+| `model` | the model name stored on the call, or `unknown` if missing |
+| tokens | `input_tokens = used_tokens`; output, thinking, cache read and cache write are 0. A call with no positive `used_tokens` is skipped |
 
 ## Contributing
 

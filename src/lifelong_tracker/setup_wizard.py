@@ -23,6 +23,7 @@ _DEFAULTS: tuple[tuple[str, str], ...] = (
     ("antigravity", "~/.gemini/antigravity/brain"),
     ("codex", "~/.codex/state_5.sqlite"),
     ("opencode", "~/.local/share/opencode/opencode.db"),
+    ("grok", "~/.grok/agent-host-daemon/sessions"),
 )
 _WINDOWS_OPENCODE = "~/AppData/Local/opencode/opencode.db"  # = %LOCALAPPDATA%\opencode\opencode.db
 _LOCALAPPDATA_RE = re.compile(r"^%LOCALAPPDATA%(?=[\\/]|$)", re.I)
