@@ -2,7 +2,7 @@
   "_meta": {
     "currency": "USD",
     "unit": "per_million_tokens",
-    "updated": "2026-11-26",
+    "updated": "2026-12-02",
     "notes": [
       "Equivalent public API list price, used only to estimate cost. Edit freely, then run `tracker reprice` - raw token counts in `events` are never modified.",
       "Model names are matched exactly first, then by longest prefix (e.g. 'claude-sonnet-4-5-20250929' -> 'claude-sonnet-4-5'). Provider prefixes such as 'anthropic/' or 'us.anthropic.' are stripped before matching. If still unmatched, one reasoning-tier suffix (-xhigh, -high, -medium, -low, -tiered-high, -tiered-low) is stripped and matching retried, so one 'gemini-4-neon' entry covers all its variants; an explicit variant entry always wins.",
@@ -11,7 +11,8 @@
       "Models with no matching entry get cost_usd = NULL and are listed as 'unpriced' in `tracker stats`.",
       "Gemini 4 entries: thinking uses the output rate; cache_write is 0 (no cache-write charge recorded).",
       "gemini-4-argon: the listed 2.0 / 10.0 is the current rate; the standard price from 2026-12-01 is 4.0 input / 20.0 output. The tracker applies one rate to all history, so update this entry (and run `tracker reprice`) when you want the new rate used.",
-      "Estimate, not a list price: 'codex-auto-review' (Codex automatic reviews) uses 2.0 input / 10.0 output and thinking / 0.20 cache read / 0 cache write."
+      "Estimate, not a list price: 'codex-auto-review' (Codex automatic reviews) uses 2.0 input / 10.0 output and thinking / 0.20 cache read / 0 cache write.",
+      "Grok standard/fast list prices (USD per 1M tokens): grok-4.7 and grok-4.6 are 2.0 input / 6.0 output and thinking, cache read 0.5 (fast is 4.0 / 12.0, cache read 1.0); grok-4.5 is 2.0 / 6.0, cache read 0.3 (fast is 4.0 / 12.0, cache read 0.6); grok-4 and grok-3 are 3.0 / 15.0, cache read 0.75; grok-4-fast is 0.2 / 0.5, cache read 0.05; grok-code-fast-1 is 0.2 / 1.5, cache read 0.02; grok-3-mini is 0.3 / 0.5, cache read 0.075. Grok local context estimates (tool grok, message ids prefixed context_est:, input tokens only) use the same blended rate as Codex thread totals: 90% cache read + 8% input + 2% output."
     ]
   },
   "models": {
@@ -47,6 +48,17 @@
     "gpt-6-luna":        {"input": 0.1, "output": 0.5, "thinking": 0.5, "cache_read": 0.01, "cache_write": 0.0},
     "gpt-5.6-sol":       {"input": 4.0, "output": 20.0, "thinking": 20.0, "cache_read": 0.4, "cache_write": 5.0},
     "gpt-5.6-terra":     {"input": 2.0, "output": 12.0, "thinking": 12.0, "cache_read": 0.2, "cache_write": 2.5},
-    "codex-auto-review": {"input": 2.0, "output": 10.0, "thinking": 10.0, "cache_read": 0.2, "cache_write": 0.0}
+    "codex-auto-review": {"input": 2.0, "output": 10.0, "thinking": 10.0, "cache_read": 0.2, "cache_write": 0.0},
+    "grok-4.7":          {"input": 2.0, "output": 6.0, "thinking": 6.0, "cache_read": 0.5, "cache_write": 0.0},
+    "grok-4.7-fast":     {"input": 4.0, "output": 12.0, "thinking": 12.0, "cache_read": 1.0, "cache_write": 0.0},
+    "grok-4.6":          {"input": 2.0, "output": 6.0, "thinking": 6.0, "cache_read": 0.5, "cache_write": 0.0},
+    "grok-4.6-fast":     {"input": 4.0, "output": 12.0, "thinking": 12.0, "cache_read": 1.0, "cache_write": 0.0},
+    "grok-4.5":          {"input": 2.0, "output": 6.0, "thinking": 6.0, "cache_read": 0.3, "cache_write": 0.0},
+    "grok-4.5-fast":     {"input": 4.0, "output": 12.0, "thinking": 12.0, "cache_read": 0.6, "cache_write": 0.0},
+    "grok-4":            {"input": 3.0, "output": 15.0, "thinking": 15.0, "cache_read": 0.75, "cache_write": 0.0},
+    "grok-4-fast":       {"input": 0.2, "output": 0.5, "thinking": 0.5, "cache_read": 0.05, "cache_write": 0.0},
+    "grok-code-fast-1":  {"input": 0.2, "output": 1.5, "thinking": 1.5, "cache_read": 0.02, "cache_write": 0.0},
+    "grok-3":            {"input": 3.0, "output": 15.0, "thinking": 15.0, "cache_read": 0.75, "cache_write": 0.0},
+    "grok-3-mini":       {"input": 0.3, "output": 0.5, "thinking": 0.5, "cache_read": 0.075, "cache_write": 0.0}
   }
 }
