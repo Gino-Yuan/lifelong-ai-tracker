@@ -774,10 +774,11 @@ def test_overview_and_card_mark_grok_unsplit_tokens(
     assert tot["no_breakdown_tokens"] == tot["total_tokens"]
 
     card_svg = client.get("/api/card", params={"range": "lifelong", "tool": "grok"}).text
-    assert "Unsplit Total" in card_svg
+    assert "TOKEN MIX · ESTIMATED (90/8/2)" in card_svg
+    assert "90.0%" in card_svg and "8.0%" in card_svg and "2.0%" in card_svg
     assert "No cache breakdown" in card_svg
 
-    # Mixed ledger (Claude Code + Grok): Unsplit stays separated from split Input on the card.
+    # Mixed ledger (Claude Code + Grok): unsplit tokens blend via 90/8/2 into the five categories.
     conn = _connect(db_path)
     try:
         _clone_event(
@@ -797,4 +798,4 @@ def test_overview_and_card_mark_grok_unsplit_tokens(
     assert mixed_ov["no_breakdown_tokens"] == tot["total_tokens"]
     assert mixed_ov["total_tokens"] == tot["total_tokens"] + 10_500
     mixed_svg = client.get("/api/card", params={"range": "lifelong"}).text
-    assert "Unsplit" in mixed_svg and "Input" in mixed_svg and "Cache Read" in mixed_svg
+    assert "Input" in mixed_svg and "Output" in mixed_svg and "Cache Read" in mixed_svg

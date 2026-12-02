@@ -11,7 +11,13 @@
     { key: "cache_read_tokens", label: "Cache Read", color: "#4cc9a6" },
     { key: "cache_write_tokens", label: "Cache Write", color: "#ef6f8f" },
   ];
-  const UNSPLIT_COLOR = "#7b8494";
+  // 90% cache read / 8% input / 2% output — matches CODEX_BLEND in pricing.py for unsplit totals.
+  function blendEstimate(unsplit) {
+    const u = Math.max(0, Math.round(unsplit || 0));
+    const cacheRead = Math.round(u * 0.90);
+    const input = Math.round(u * 0.08);
+    return { input, output: Math.max(0, u - cacheRead - input), cache_read: cacheRead };
+  }
   const ACCENT = "#7aa2ff";
   const HEAT = ["#161b22", "#0e4429", "#006d32", "#26a641", "#39d353"]; // one hue, light->dark
   const RANGES = ["today", "7d", "30d", "90d", "ytd", "last_year", "lifelong", "custom"]; // keys 1-8
@@ -527,7 +533,7 @@
     const allUnsplit = noBreakdown && unsplit >= t.total_tokens && t.total_tokens > 0;
     $("kpi-tokens").textContent = fmtCompact(t.total_tokens);
     $("kpi-tokens-sub").textContent = allUnsplit
-      ? `${fmtInt(t.total_tokens)} tokens · unsplit total`
+      ? `${fmtInt(t.total_tokens)} tokens · ~2.0% output (est.)`
       : `${fmtInt(t.total_tokens)} tokens · ${fmtPct(t.output_ratio)} output`;
     const cmp = ov.comparison;
     renderDelta("kpi-cost-delta", cmp, cmp && cmp.cost_pct_change, t.cost_usd, cmp && fmtUsd(cmp.prev_cost_usd));
@@ -557,34 +563,36 @@
     // token mix
     const bar = $("mix-bar");
     const legend = $("mix-legend");
+    const foot = $("mix-foot");
     bar.replaceChildren();
     legend.replaceChildren();
-    legend.classList.toggle("single", allUnsplit);
     const scope = scopeText();
     $("mix-meta").textContent = `${ov.range_label}${scope ? " · " + scope : ""} · ${fmtInt(t.total_tokens)} tokens` +
-      (allUnsplit ? " · no category split" : "");
-    let mixItems;
-    if (allUnsplit) {
-      mixItems = [{ label: "Unsplit Total", tokens: t.total_tokens, share: 1, color: UNSPLIT_COLOR,
-        extra: [{ label: "Cost model", value: "90/8/2 blended rate" }] }];
-    } else if (unsplit > 0) {
-      const denom = t.total_tokens || 1;
-      mixItems = ov.categories.map((c, i) => {
-        const tokens = c.key === "input" ? Math.max(0, c.tokens - unsplit) : c.tokens;
-        return { label: c.label, tokens, share: tokens / denom, color: CATS[i].color };
-      });
-      mixItems.push({ label: "Unsplit Total", tokens: unsplit, share: unsplit / denom, color: UNSPLIT_COLOR,
-        extra: [{ label: "Sources", value: "Codex / Grok totals" }] });
-    } else {
-      mixItems = ov.categories.map((c, i) => ({ label: c.label, tokens: c.tokens, share: c.share, color: CATS[i].color }));
-    }
+      (allUnsplit ? " · estimated (90/8/2)" : "");
+    const est = unsplit > 0 ? blendEstimate(unsplit) : null;
+    const denom = t.total_tokens || 1;
+    const mixItems = ov.categories.map((c, i) => {
+      let tokens = c.tokens;
+      if (est) {
+        if (c.key === "input") tokens = Math.max(0, tokens - unsplit) + est.input;
+        else if (c.key === "output") tokens += est.output;
+        else if (c.key === "cache_read") tokens += est.cache_read;
+      }
+      const share = t.total_tokens > 0 ? tokens / denom : 0;
+      const estimated = allUnsplit && (c.key === "input" || c.key === "output" || c.key === "cache_read");
+      return {
+        label: estimated ? `${c.label} (est.)` : c.label,
+        tokens,
+        share,
+        color: CATS[i].color,
+      };
+    });
     mixItems.forEach((c) => {
       if (c.tokens > 0) {
         const seg = h("div", { class: "seg", style: { background: c.color, flexGrow: String(c.tokens) } });
         bindTip(seg, () => [c.label, [
           { label: "Tokens", value: fmtInt(c.tokens), color: c.color },
           { label: "Share", value: fmtPct(c.share) },
-          ...(c.extra || []),
         ]]);
         bar.append(seg);
       }
@@ -595,11 +603,15 @@
         h("span", { class: "val", text: fmtInt(c.tokens) })));
     });
     if (allUnsplit) {
-      legend.append(h("p", {
-        class: "mix-note",
-        text: "Local logs record only combined token totals (no Input / Output / Thinking / Cache split). " +
-          "Cost uses the 90% cache-read / 8% input / 2% output blended rate.",
-      }));
+      foot.textContent = "Estimated 90% Cache Read / 8% Input / 2% Output split " +
+        "(matching the blended pricing model; local logs record totals only).";
+      foot.hidden = false;
+    } else if (unsplit > 0) {
+      foot.textContent = `Includes ${fmtCompact(unsplit)} Codex / Grok tokens split with the 90/8/2 estimate.`;
+      foot.hidden = false;
+    } else {
+      foot.textContent = "";
+      foot.hidden = true;
     }
     bar.setAttribute("aria-label",
       "Token category shares: " + mixItems.map((c) => `${c.label} ${fmtPct(c.share)}`).join(", "));
@@ -893,16 +905,18 @@
           ];
         } else if (tokens) {
           const u = Math.max(0, p.no_breakdown_tokens || 0);
-          const catRows = u > 0 && u >= p.total_tokens
-            ? [{ label: "Unsplit Total", value: fmtInt(u), color: UNSPLIT_COLOR }]
-            : [
-                ...CATS.map((c) => ({
-                  label: c.label,
-                  value: fmtInt(c.key === "input_tokens" ? Math.max(0, p[c.key] - u) : p[c.key]),
-                  color: c.color,
-                })),
-                ...(u > 0 ? [{ label: "Unsplit Total", value: fmtInt(u), color: UNSPLIT_COLOR }] : []),
-              ];
+          const est = u > 0 ? blendEstimate(u) : null;
+          const allU = u > 0 && u >= p.total_tokens;
+          const catRows = CATS.map((c) => {
+            let v = p[c.key];
+            if (est) {
+              if (c.key === "input_tokens") v = Math.max(0, v - u) + est.input;
+              else if (c.key === "output_tokens") v += est.output;
+              else if (c.key === "cache_read_tokens") v += est.cache_read;
+            }
+            const estMark = allU && (c.key === "input_tokens" || c.key === "output_tokens" || c.key === "cache_read_tokens");
+            return { label: estMark ? `${c.label} (est.)` : c.label, value: fmtInt(v), color: c.color };
+          });
           rows = [
             ...catRows,
             "sep",
