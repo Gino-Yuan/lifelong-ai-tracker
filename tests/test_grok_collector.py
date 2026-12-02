@@ -735,3 +735,66 @@ def test_wal_store_fast_skips_immediately_on_second_sync(
     r2 = _sync(collector, db_path, store_db, grok_pricing)
     assert r2.files_unchanged == 1
     assert r2.files_scanned == 0
+
+
+def test_project_name_normalization_filters_worktrees_and_home_dirs():
+    fn = grok_mod._project_from_path
+    # Real project directories stay intact
+    assert fn("/Users/demo/Documents/Lifelong AI Tracker") == "Lifelong AI Tracker"
+    assert fn("file:///Users/demo/Desktop/stats_hw") == "stats_hw"
+    assert fn("file:///Users/demo/my%20app") == "my app"
+    assert fn("C:\\Users\\alice\\Code\\my-proj") == "my-proj"
+    # Bare home directories never leak OS username as a project name
+    assert fn("/Users/alice") is None
+    assert fn("file:///Users/alice/") is None
+    assert fn("/home/bob") is None
+    assert fn("C:\\Users\\alice") is None
+    # Known agent worktree conventions resolve back to the real repository name
+    assert fn("/Users/alice/.cursor/worktrees/my-repo/wt-01") == "my-repo"
+    assert fn("/Users/alice/Projects/my-repo/.claude/worktrees/feat-x") == "my-repo"
+    assert fn("/Users/alice/Projects/my-repo/.git/worktrees/feat-y") == "my-repo"
+    # Tool-internal hidden directories and ephemeral timestamped worktrees fall back to default
+    assert fn("/Users/alice/.local/share/cursor-grok-mcp/worktrees/my-repo-task-20261202-163244") is None
+    assert fn("/Users/alice/.gemini/antigravity/brain/abc-123/scratch") is None
+    assert fn("/tmp/worktrees/demo-fix-20261202-155449") is None
+
+
+def test_overview_and_card_mark_grok_unsplit_tokens(
+    tmp_path: Path, db_path: Path, grok_pricing_path: Path, grok_pricing: PricingTable
+):
+    fx = _builder()
+    root, _session_db, _store_db = _layout(tmp_path, fx)
+    _sync(get_collector("grok"), db_path, root, grok_pricing)
+
+    client = TestClient(create_app(db_path, grok_pricing_path, today=lambda: TODAY), base_url=BASE)
+    ov = client.get("/api/overview", params={"range": "lifelong", "tool": "grok"}).json()
+    tot = ov["totals"]
+    assert tot["cache_hit_rate"] is None
+    assert tot["no_breakdown_events"] == tot["events"] == 9
+    assert tot["no_breakdown_tokens"] == tot["total_tokens"]
+
+    card_svg = client.get("/api/card", params={"range": "lifelong", "tool": "grok"}).text
+    assert "Unsplit Total" in card_svg
+    assert "No cache breakdown" in card_svg
+
+    # Mixed ledger (Claude Code + Grok): Unsplit stays separated from split Input on the card.
+    conn = _connect(db_path)
+    try:
+        _clone_event(
+            conn,
+            tool="claude-code",
+            model="claude-sonnet-4-6",
+            message_id="claude-mix-1",
+            input_tokens=2_000,
+            output_tokens=500,
+            thinking_tokens=0,
+            cache_read_tokens=8_000,
+            cache_write_tokens=0,
+        )
+    finally:
+        conn.close()
+    mixed_ov = client.get("/api/overview", params={"range": "lifelong"}).json()["totals"]
+    assert mixed_ov["no_breakdown_tokens"] == tot["total_tokens"]
+    assert mixed_ov["total_tokens"] == tot["total_tokens"] + 10_500
+    mixed_svg = client.get("/api/card", params={"range": "lifelong"}).text
+    assert "Unsplit" in mixed_svg and "Input" in mixed_svg and "Cache Read" in mixed_svg

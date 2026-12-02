@@ -150,6 +150,8 @@ class Totals:
             "cache_hit_rate": self.cache_hit_rate,
             "output_ratio": self.output_ratio,
             "cost_per_mtok": self.cost_per_mtok,
+            "no_breakdown_events": self.no_breakdown_events,
+            "no_breakdown_tokens": self.no_breakdown_input_tokens,
         }
 
     def categories(self) -> list[tuple[str, int, float]]:

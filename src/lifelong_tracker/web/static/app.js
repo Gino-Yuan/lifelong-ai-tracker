@@ -11,6 +11,7 @@
     { key: "cache_read_tokens", label: "Cache Read", color: "#4cc9a6" },
     { key: "cache_write_tokens", label: "Cache Write", color: "#ef6f8f" },
   ];
+  const UNSPLIT_COLOR = "#7b8494";
   const ACCENT = "#7aa2ff";
   const HEAT = ["#161b22", "#0e4429", "#006d32", "#26a641", "#39d353"]; // one hue, light->dark
   const RANGES = ["today", "7d", "30d", "90d", "ytd", "last_year", "lifelong", "custom"]; // keys 1-8
@@ -517,13 +518,17 @@
     $("kpi-cost").textContent = fmtUsd(t.cost_usd);
     $("kpi-cost-sub").textContent =
       plural(t.events, "request") + (t.unpriced_events ? ` · ${fmtInt(t.unpriced_events)} unpriced` : "");
+    const noBreakdown = t.cache_hit_rate == null && t.events > 0;
+    const unsplit = Math.max(0, t.no_breakdown_tokens || 0);
+    const allUnsplit = noBreakdown && unsplit >= t.total_tokens && t.total_tokens > 0;
     $("kpi-tokens").textContent = fmtCompact(t.total_tokens);
-    $("kpi-tokens-sub").textContent = `${fmtInt(t.total_tokens)} tokens · ${fmtPct(t.output_ratio)} output`;
+    $("kpi-tokens-sub").textContent = allUnsplit
+      ? `${fmtInt(t.total_tokens)} tokens · total only (no category split)`
+      : `${fmtInt(t.total_tokens)} tokens · ${fmtPct(t.output_ratio)} output`;
     const cmp = ov.comparison;
     renderDelta("kpi-cost-delta", cmp, cmp && cmp.cost_pct_change, t.cost_usd, cmp && fmtUsd(cmp.prev_cost_usd));
     renderDelta("kpi-tokens-delta", cmp, cmp && cmp.tokens_pct_change, t.total_tokens,
       cmp && `${fmtInt(cmp.prev_total_tokens)} tokens`);
-    const noBreakdown = t.cache_hit_rate == null && t.events > 0;
     $("kpi-hit").textContent = noBreakdown ? "—" : fmtPct(t.cache_hit_rate);
     $("kpi-hit-sub").textContent = noBreakdown ? "No cache breakdown" : HIT_SUB;
     $("kpi-avg").textContent = fmtUsd(t.cost_per_mtok);
@@ -551,25 +556,48 @@
     bar.replaceChildren();
     legend.replaceChildren();
     const scope = scopeText();
-    $("mix-meta").textContent = `${ov.range_label}${scope ? " · " + scope : ""} · ${fmtInt(t.total_tokens)} tokens`;
-    ov.categories.forEach((c, i) => {
-      const color = CATS[i].color;
+    $("mix-meta").textContent = `${ov.range_label}${scope ? " · " + scope : ""} · ${fmtInt(t.total_tokens)} tokens` +
+      (allUnsplit ? " · no category split" : "");
+    let mixItems;
+    if (allUnsplit) {
+      mixItems = [{ label: "Unsplit Total", tokens: t.total_tokens, share: 1, color: UNSPLIT_COLOR,
+        extra: [{ label: "Cost model", value: "90/8/2 blended rate" }] }];
+    } else if (unsplit > 0) {
+      const denom = t.total_tokens || 1;
+      mixItems = ov.categories.map((c, i) => {
+        const tokens = c.key === "input" ? Math.max(0, c.tokens - unsplit) : c.tokens;
+        return { label: c.label, tokens, share: tokens / denom, color: CATS[i].color };
+      });
+      mixItems.push({ label: "Unsplit Total", tokens: unsplit, share: unsplit / denom, color: UNSPLIT_COLOR,
+        extra: [{ label: "Sources", value: "Codex / Grok totals" }] });
+    } else {
+      mixItems = ov.categories.map((c, i) => ({ label: c.label, tokens: c.tokens, share: c.share, color: CATS[i].color }));
+    }
+    mixItems.forEach((c) => {
       if (c.tokens > 0) {
-        const seg = h("div", { class: "seg", style: { background: color, flexGrow: String(c.tokens) } });
+        const seg = h("div", { class: "seg", style: { background: c.color, flexGrow: String(c.tokens) } });
         bindTip(seg, () => [c.label, [
-          { label: "Tokens", value: fmtInt(c.tokens), color },
+          { label: "Tokens", value: fmtInt(c.tokens), color: c.color },
           { label: "Share", value: fmtPct(c.share) },
+          ...(c.extra || []),
         ]]);
         bar.append(seg);
       }
       legend.append(h("div", { class: "mix-item" },
-        swatch(color),
+        swatch(c.color),
         h("span", { class: "name", text: c.label }),
         h("span", { class: "pct", text: fmtPct(c.share) }),
         h("span", { class: "val", text: fmtInt(c.tokens) })));
     });
+    if (allUnsplit) {
+      legend.append(h("p", {
+        class: "mix-note",
+        text: "Local logs record only combined token totals (no Input / Output / Thinking / Cache split). " +
+          "Cost uses the 90% cache-read / 8% input / 2% output blended rate.",
+      }));
+    }
     bar.setAttribute("aria-label",
-      "Token category shares: " + ov.categories.map((c) => `${c.label} ${fmtPct(c.share)}`).join(", "));
+      "Token category shares: " + mixItems.map((c) => `${c.label} ${fmtPct(c.share)}`).join(", "));
     $("foot-generated").textContent = `Updated ${new Date(ov.generated_at).toLocaleString("en-US")}`;
   }
 
@@ -859,8 +887,19 @@
             { label: "Requests", value: fmtInt(p.events) },
           ];
         } else if (tokens) {
+          const u = Math.max(0, p.no_breakdown_tokens || 0);
+          const catRows = u > 0 && u >= p.total_tokens
+            ? [{ label: "Unsplit Total", value: fmtInt(u), color: UNSPLIT_COLOR }]
+            : [
+                ...CATS.map((c) => ({
+                  label: c.label,
+                  value: fmtInt(c.key === "input_tokens" ? Math.max(0, p[c.key] - u) : p[c.key]),
+                  color: c.color,
+                })),
+                ...(u > 0 ? [{ label: "Unsplit Total", value: fmtInt(u), color: UNSPLIT_COLOR }] : []),
+              ];
           rows = [
-            ...CATS.map((c) => ({ label: c.label, value: fmtInt(p[c.key]), color: c.color })),
+            ...catRows,
             "sep",
             { label: "Total tokens", value: fmtInt(p.total_tokens) },
             { label: "Cost", value: fmtUsd(p.cost_usd) },

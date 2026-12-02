@@ -29,6 +29,7 @@ WIDTH, HEIGHT = 1200, 630
 BG, PANEL, BORDER, TRACK = "#0b0d10", "#111418", "#22272e", "#1d2228"
 TEXT, TEXT_2, MUTED, FAINT, ACCENT = "#e6e8eb", "#b4bac2", "#8a929c", "#5c636d", "#7aa2ff"
 CATEGORY_COLORS = ("#6aa1ff", "#f2a65a", "#b98cff", "#4cc9a6", "#ef6f8f")
+UNSPLIT_COLOR = "#7b8494"
 FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
 
 TOKENS_PER_LINE_OF_CODE = 10
@@ -194,12 +195,29 @@ def _label(x: float, y: float, content: str) -> str:
     return _text(x, y, content.upper(), size=13, fill=MUTED, weight=600, spacing=1.6)
 
 
+def _mix_items(t: Totals) -> tuple[list[tuple[str, int, float, str]], bool]:
+    total = t.total_tokens
+    unsplit = max(0, t.no_breakdown_input_tokens)
+    all_unsplit = t.cache_hit_rate is None and unsplit >= total > 0
+    if all_unsplit:
+        return [("Unsplit Total", total, 1.0, UNSPLIT_COLOR)], True
+    if unsplit > 0 and total > 0:
+        items = []
+        for (name, val, _), color in zip(t.categories(), CATEGORY_COLORS):
+            adj = max(0, val - unsplit) if name == "Input" else val
+            items.append((name, adj, adj / total, color))
+        items.append(("Unsplit", unsplit, unsplit / total, UNSPLIT_COLOR))
+        return items, False
+    return [(name, val, share, color) for (name, val, share), color in zip(t.categories(), CATEGORY_COLORS)], False
+
+
 def _mix_bar(t: Totals, x: float, y: float, w: float, h: float) -> list[str]:
     out = [
         f'<clipPath id="mix-clip"><rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="{h / 2:g}"/></clipPath>',
         f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="{h / 2:g}" fill="{TRACK}"/>',
     ]
-    cats = [(c, v) for c, (_, v, _) in zip(CATEGORY_COLORS, t.categories()) if v > 0]
+    items, _ = _mix_items(t)
+    cats = [(color, v) for _, v, _, color in items if v > 0]
     total = t.total_tokens
     if not total:
         return out
@@ -270,12 +288,19 @@ def render_svg(data: CardData) -> str:
     # token mix
     add(_label(left, 350, "Token Mix"))
     parts.extend(_mix_bar(t, left, 366, right - left, 14))
-    col_w = (right - left) / 5
-    for i, ((name, _, share), color) in enumerate(zip(t.categories(), CATEGORY_COLORS)):
-        x = left + i * col_w
-        add(f'<rect x="{x:g}" y="402" width="10" height="10" rx="2" fill="{color}"/>')
-        add(f'<text x="{x + 18:g}" y="412" font-size="15" fill="{TEXT_2}">{escape(name)}'
-            f'<tspan dx="8" font-weight="600" fill="{TEXT}">{share * 100:.1f}%</tspan></text>')
+    mix_items, all_unsplit = _mix_items(t)
+    if all_unsplit:
+        add(f'<rect x="{left:g}" y="402" width="10" height="10" rx="2" fill="{UNSPLIT_COLOR}"/>')
+        add(f'<text x="{left + 18:g}" y="412" font-size="15" fill="{TEXT_2}">Unsplit Total'
+            f'<tspan dx="8" font-weight="600" fill="{TEXT}">100.0%</tspan>'
+            f'<tspan dx="12" font-size="13" fill="{MUTED}">Local logs record totals only (no category split)</tspan></text>')
+    else:
+        col_w = (right - left) / len(mix_items)
+        for i, (name, _, share, color) in enumerate(mix_items):
+            x = left + i * col_w
+            add(f'<rect x="{x:g}" y="402" width="10" height="10" rx="2" fill="{color}"/>')
+            add(f'<text x="{x + 18:g}" y="412" font-size="15" fill="{TEXT_2}">{escape(name)}'
+                f'<tspan dx="8" font-weight="600" fill="{TEXT}">{share * 100:.1f}%</tspan></text>')
 
     # top models
     add(_label(left, 464, "Top Models"))

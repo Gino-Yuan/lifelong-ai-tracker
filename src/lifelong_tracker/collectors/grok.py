@@ -25,11 +25,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import struct
 import urllib.parse
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, ClassVar, NamedTuple
 
 from lifelong_tracker.collectors.base import BaseCollector, FileScan
@@ -40,7 +41,6 @@ from lifelong_tracker.collectors.sqlite_source import (
     is_number,
     is_sqlite_file,
     ms_to_utc,
-    path_basename,
     signature,
     to_ms,
 )
@@ -218,13 +218,74 @@ def _iter_proto_fields(buf: bytes | memoryview):
         yield field_no, wire, yielded
 
 
+_EPHEMERAL_WT_RE = re.compile(r"-\d{8}(?:-\d{6})?$")
+_HOME_PARENTS = frozenset({"users", "home"})
+
+
+def _path_parts(text: str) -> tuple[str, ...]:
+    """Normalize a POSIX/Windows path or file:// URI into clean path segments."""
+    cleaned = text.strip()
+    if cleaned.lower().startswith("file://"):
+        cleaned = urllib.parse.urlsplit(cleaned).path
+        cleaned = urllib.parse.unquote(cleaned)
+        if len(cleaned) >= 3 and cleaned[0] == "/" and cleaned[2] == ":":
+            cleaned = cleaned[1:]
+    cleaned = cleaned.strip().rstrip("/\\")
+    if not cleaned:
+        return ()
+    is_win = "\\" in cleaned or (len(cleaned) >= 2 and cleaned[1] == ":")
+    pure = PureWindowsPath(cleaned) if is_win else PurePosixPath(cleaned)
+    anchor = pure.anchor
+    return tuple(p for p in pure.parts if p and p != anchor and p not in ("/", "\\"))
+
+
+def _project_from_path(value: Any) -> str | None:
+    """Derive a clean project name from a workspace path or file:// URI.
+
+    Never retains full paths, never leaks OS usernames from bare home folders,
+    maps known agent worktree layouts back to their repository name, and drops
+    hidden tool-internal or ephemeral timestamped worktree directories so the
+    collector falls back to its default project.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    parts = _path_parts(value)
+    if not parts:
+        return None
+    lower = tuple(p.lower() for p in parts)
+
+    if len(parts) <= 2 and lower[0] in _HOME_PARENTS:
+        return None
+    if len(parts) == 1 and parts[0] in ("~", "."):
+        return None
+
+    for i, seg in enumerate(lower):
+        if seg == "worktrees" and i >= 1:
+            parent = lower[i - 1]
+            if parent == ".cursor" and i + 2 < len(parts):
+                candidate = parts[i + 1].strip()
+                return candidate if candidate and not candidate.startswith(".") else None
+            if parent in (".claude", ".git") and i >= 2:
+                repo_parts = parts[: i - 1]
+                if len(repo_parts) <= 2 and repo_parts[0].lower() in _HOME_PARENTS:
+                    return None
+                if any(s.startswith(".") for s in repo_parts):
+                    return None
+                repo_leaf = repo_parts[-1].strip()
+                return repo_leaf or None
+
+    if any(seg.startswith(".") for seg in parts):
+        return None
+    if len(parts) >= 2 and lower[-2] == "worktrees" and _EPHEMERAL_WT_RE.search(parts[-1]):
+        return None
+
+    leaf = parts[-1].strip()
+    return leaf or None
+
+
 def _uri_basename(value: str) -> str | None:
-    """Basename of a workspace URI. The full path is not retained."""
-    text = value.strip()
-    if text.lower().startswith("file://"):
-        text = urllib.parse.urlsplit(text).path
-    text = urllib.parse.unquote(text).strip().rstrip("/\\")
-    return path_basename(text)
+    """Project name from a workspace URI. The full path is not retained."""
+    return _project_from_path(value)
 
 
 def _used_from_token_details(view: memoryview) -> int | None:
@@ -435,7 +496,7 @@ def _session_meta(path: Path) -> tuple[dict[str, Any], bool]:
         "sessionId": data.get("sessionId"),
         "createdAtMs": data.get("createdAtMs"),
         "latestRootBlobIdHex": data.get("latestRootBlobIdHex"),
-        "workspace": path_basename(first),
+        "workspace": _project_from_path(first),
     }
     return allowed, bad
 
@@ -447,7 +508,7 @@ def _store_meta_json(path: Path) -> tuple[dict[str, Any], bool]:
         return {}, bad
     allowed = {
         "createdAtMs": data.get("createdAtMs"),
-        "workspace": path_basename(data.get("cwd")),
+        "workspace": _project_from_path(data.get("cwd")),
     }
     return allowed, bad
 
